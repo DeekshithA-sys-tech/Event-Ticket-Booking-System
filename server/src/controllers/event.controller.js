@@ -215,6 +215,15 @@ export const createEvent = asyncHandler(async (req, res) => {
 
   logger.info(`Event created: "${event.title}" by organizer ${organizerId}`);
 
+  // Invalidate analytics and search caches
+  try {
+    const { cacheFlushPattern } = await import('../utils/cache.js');
+    await cacheFlushPattern(`search:events:*`);
+    await cacheFlushPattern(`analytics:*`);
+  } catch (_err) {
+    // Silently ignore cache error
+  }
+
   return res
     .status(HTTP_STATUS.CREATED)
     .json(new ApiResponse(HTTP_STATUS.CREATED, MESSAGES.EVENT.CREATED, event));
@@ -242,8 +251,28 @@ export const updateEvent = asyncHandler(async (req, res) => {
 
   if (updates.date) updates.date = new Date(updates.date);
 
+  if (updates.totalSeats && Number(updates.totalSeats) !== event.totalSeats) {
+    const newTotal = Number(updates.totalSeats);
+    const { layout, totalSeats } = processSeatLayout(updates.seatLayout, newTotal);
+    updates.seatLayout = layout;
+    updates.totalSeats = totalSeats;
+    const bookedCount = Math.max(0, (event.totalSeats || 0) - (event.availableSeats || 0));
+    updates.availableSeats = Math.max(0, totalSeats - bookedCount);
+  }
+
   const updated = await eventRepo.updateEventById(eventId, updates);
   logger.info(`Event updated: ${eventId}`);
+
+  // Invalidate Redis caches on event update
+  try {
+    const { cacheDel, cacheFlushPattern } = await import('../utils/cache.js');
+    await cacheDel(`search:seats:${eventId}`);
+    await cacheFlushPattern(`search:seats:${eventId}*`);
+    await cacheFlushPattern(`search:events:*`);
+    await cacheFlushPattern(`analytics:*`);
+  } catch (_err) {
+    // Silently ignore cache error
+  }
 
   return res
     .status(HTTP_STATUS.OK)
@@ -318,6 +347,17 @@ export const deleteEvent = asyncHandler(async (req, res) => {
   await eventRepo.deleteEventById(eventId);
   logger.info(`Event deleted: ${eventId} ("${event.title}")`);
 
+  // Invalidate Redis caches on event deletion
+  try {
+    const { cacheDel, cacheFlushPattern } = await import('../utils/cache.js');
+    await cacheDel(`search:seats:${eventId}`);
+    await cacheFlushPattern(`search:seats:${eventId}*`);
+    await cacheFlushPattern(`search:events:*`);
+    await cacheFlushPattern(`analytics:*`);
+  } catch (_err) {
+    // Silently ignore cache error
+  }
+
   return res
     .status(HTTP_STATUS.OK)
     .json(new ApiResponse(HTTP_STATUS.OK, MESSAGES.EVENT.DELETED));
@@ -340,6 +380,17 @@ export const updateEventStatus = asyncHandler(async (req, res) => {
 
   const updated = await eventRepo.updateEventStatus(eventId, newStatus);
   logger.info(`Event ${eventId} status changed: ${event.status} → ${newStatus}`);
+
+  // Invalidate Redis caches on status update
+  try {
+    const { cacheDel, cacheFlushPattern } = await import('../utils/cache.js');
+    await cacheDel(`search:seats:${eventId}`);
+    await cacheFlushPattern(`search:seats:${eventId}*`);
+    await cacheFlushPattern(`search:events:*`);
+    await cacheFlushPattern(`analytics:*`);
+  } catch (_err) {
+    // Silently ignore cache error
+  }
 
   return res
     .status(HTTP_STATUS.OK)

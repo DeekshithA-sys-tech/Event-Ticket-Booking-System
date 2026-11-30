@@ -7,6 +7,7 @@
 import { createSlice } from '@reduxjs/toolkit';
 
 const initialState = {
+  eventId: null,
   activeEvent: null,
   selectedSeats: [], // Array of seat objects { seatId, row, seatNumber, price }
   lockedSeats: [],   // Confirmed seat locks from backend
@@ -20,13 +21,13 @@ const bookingSlice = createSlice({
   reducers: {
     setActiveEvent: (state, action) => {
       const newEvent = action.payload;
-      const currentEventId = state.activeEvent?._id || state.activeEvent?.id;
-      const newEventId = newEvent?._id || newEvent?.id;
-      // If switching to a different event, clear seats from previous event!
-      if (currentEventId && newEventId && currentEventId !== newEventId) {
+      const newEventId = newEvent?._id || newEvent?.id || null;
+      // If switching to a different event (or first event after null), clear seats if eventId mismatches
+      if (state.eventId !== newEventId) {
         state.selectedSeats = [];
         state.lockedSeats = [];
         state.lockExpiresAt = null;
+        state.eventId = newEventId;
       }
       state.activeEvent = newEvent;
     },
@@ -59,6 +60,7 @@ const bookingSlice = createSlice({
       state.lockExpiresAt = null;
     },
     resetBookingState: (state) => {
+      state.eventId = null;
       state.activeEvent = null;
       state.selectedSeats = [];
       state.lockedSeats = [];

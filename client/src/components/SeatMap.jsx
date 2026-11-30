@@ -1,5 +1,4 @@
-import { useState, useEffect } from 'react';
-import { FiClock, FiCheck, FiAlertCircle, FiLock } from 'react-icons/fi';
+import { useState } from 'react';
 
 export const SeatMap = ({
   event,
@@ -8,37 +7,8 @@ export const SeatMap = ({
   lockedSeats = [],
   onToggleSeat,
   onConfirmLock,
-  lockExpiresAt,
   loading = false,
 }) => {
-  const [timeLeft, setTimeLeft] = useState(null);
-
-  // 10-Minute Countdown Timer logic
-  useEffect(() => {
-    if (!lockExpiresAt) {
-      setTimeLeft(null);
-      return;
-    }
-
-    const interval = setInterval(() => {
-      const remaining = Math.max(0, Math.floor((lockExpiresAt - Date.now()) / 1000));
-      setTimeLeft(remaining);
-
-      if (remaining <= 0) {
-        clearInterval(interval);
-      }
-    }, 1000);
-
-    return () => clearInterval(interval);
-  }, [lockExpiresAt]);
-
-  const formatTime = (seconds) => {
-    if (seconds === null) return '';
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-  };
-
   // Helper to normalize seat layout whether it comes from DB (row objects) or flat array
   const formattedRows = (() => {
     if (seatLayout && Array.isArray(seatLayout) && seatLayout.length > 0) {
@@ -148,11 +118,10 @@ export const SeatMap = ({
               <div className="flex items-center gap-1.5 sm:gap-2">
                 {rowObj.seats.map((seat, sIdx) => {
                   const sId = seat.seatId || `${rowObj.rowLabel}-${seat.seatNumber || sIdx + 1}`;
-                  const selected = isSeatSelected(sId);
                   const isLockedByMe = isSeatLocked(sId);
-                  const isLockedByOther = seat.status === 'locked' && !isLockedByMe && !selected;
-                  const isLocked = isLockedByMe || seat.status === 'locked';
+                  const isLockedByOther = seat.status === 'locked' && !isLockedByMe;
                   const booked = seat.status === 'booked';
+                  const selected = isSeatSelected(sId) && !isLockedByOther && !booked;
 
                   let btnStyle =
                     'bg-slate-100 border-slate-300 text-slate-800 hover:bg-indigo-50 hover:border-indigo-400 hover:text-indigo-700';
@@ -197,19 +166,6 @@ export const SeatMap = ({
         </div>
       </div>
 
-      {/* Lock Expiry Countdown Banner */}
-      {lockExpiresAt && (
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-3.5 sm:p-4 rounded-xl sm:rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 gap-2 sm:gap-4">
-          <div className="flex items-center gap-2 text-xs font-semibold">
-            <FiClock className="w-4 h-4 text-amber-600 shrink-0 animate-pulse" />
-            <span>Seats Reserved Temporarily. Complete checkout before timer expires!</span>
-          </div>
-          <div className="font-mono font-bold text-sm sm:text-base bg-amber-100 px-3 py-1 rounded-xl border border-amber-300 self-end sm:self-auto">
-            {formatTime(timeLeft)}
-          </div>
-        </div>
-      )}
-
       {/* Selection Summary Footer */}
       <div className="pt-4 border-t border-slate-100 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
         <div>
@@ -241,11 +197,7 @@ export const SeatMap = ({
             onClick={onConfirmLock}
             className="w-full sm:w-auto px-6 py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold shadow-md shadow-indigo-600/20 transition-all hover:scale-[1.01] text-center"
           >
-            {loading
-              ? 'Securing Seats...'
-              : selectedSeats.length > 0
-              ? `Proceed to Checkout (${selectedSeats.length} seat${selectedSeats.length > 1 ? 's' : ''})`
-              : 'Select Seats to Reserve'}
+            {loading ? 'Locking Seats...' : 'Confirm & Reserve Seats'}
           </button>
         </div>
       </div>

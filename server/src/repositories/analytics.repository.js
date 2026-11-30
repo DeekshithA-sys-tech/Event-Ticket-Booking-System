@@ -129,7 +129,7 @@ export const getOverview = async (organizerId = null) => {
       // Event counts by status
       Event.aggregate([
         ...(organizerId
-          ? [{ $match: { organizer: new mongoose.Types.ObjectId(organizerId) } }]
+          ? [{ $match: { organizer: new mongoose.Types.ObjectId(organizerId.toString()) } }]
           : []),
         {
           $group: {
@@ -142,7 +142,7 @@ export const getOverview = async (organizerId = null) => {
       // Average rating across all events
       Event.aggregate([
         ...(organizerId
-          ? [{ $match: { organizer: new mongoose.Types.ObjectId(organizerId) } }]
+          ? [{ $match: { organizer: new mongoose.Types.ObjectId(organizerId.toString()) } }]
           : []),
         { $match: { 'rating.count': { $gt: 0 } } },
         {
@@ -172,7 +172,7 @@ export const getOverview = async (organizerId = null) => {
 
   // Count upcoming published events
   const upcomingQuery = organizerId
-    ? { organizer: new mongoose.Types.ObjectId(organizerId), status: 'published', date: { $gt: now } }
+    ? { organizer: new mongoose.Types.ObjectId(organizerId.toString()), status: 'published', date: { $gt: now } }
     : { status: 'published', date: { $gt: now } };
   const upcomingEvents = await Event.countDocuments(upcomingQuery);
 
@@ -186,7 +186,7 @@ export const getOverview = async (organizerId = null) => {
 
   // ── Calculate overall occupancy rate across managed published events ───────
   const eventFilter = organizerId
-    ? { organizer: new mongoose.Types.ObjectId(organizerId), status: { $in: ['published', 'completed'] } }
+    ? { organizer: new mongoose.Types.ObjectId(organizerId.toString()), status: { $in: ['published', 'completed'] } }
     : { status: { $in: ['published', 'completed'] } };
   const capacityStats = await Event.aggregate([
     { $match: eventFilter },
