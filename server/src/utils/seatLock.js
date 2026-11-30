@@ -44,6 +44,14 @@ export const lockSeats = async (eventId, seatIds, userId) => {
 
       for (const seatId of seatIds) {
         const key = buildLockKey(eventId, seatId);
+        const currentHolder = await redis.get(key);
+        if (currentHolder === userIdStr) {
+          // Already locked by this user — refresh TTL!
+          await redis.pexpire(key, LOCK_TTL_MS);
+          lockedByUs.push(seatId);
+          continue;
+        }
+
         const result = await redis.set(key, userIdStr, 'NX', 'PX', LOCK_TTL_MS);
 
         if (result === 'OK') {

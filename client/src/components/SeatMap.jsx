@@ -241,7 +241,11 @@ export const SeatMap = ({
             onClick={onConfirmLock}
             className="w-full sm:w-auto px-6 py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold shadow-md shadow-indigo-600/20 transition-all hover:scale-[1.01] text-center"
           >
-            {loading ? 'Locking Seats...' : 'Confirm & Reserve Seats'}
+            {loading
+              ? 'Securing Seats...'
+              : selectedSeats.length > 0
+              ? `Proceed to Checkout (${selectedSeats.length} seat${selectedSeats.length > 1 ? 's' : ''})`
+              : 'Select Seats to Reserve'}
           </button>
         </div>
       </div>

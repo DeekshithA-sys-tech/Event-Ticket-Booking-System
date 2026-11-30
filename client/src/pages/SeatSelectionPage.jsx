@@ -67,7 +67,7 @@ export const SeatSelectionPage = () => {
     fetchEventAndSeats();
   }, [id, dispatch]);
 
-  // Periodic polling for real-time seat lock sync (every 5 seconds)
+  // Periodic polling for real-time seat lock sync (every 2.5 seconds)
   useEffect(() => {
     const pollInterval = setInterval(async () => {
       try {
@@ -78,7 +78,7 @@ export const SeatSelectionPage = () => {
       } catch (_err) {
         // Silently ignore background poll failure
       }
-    }, 5000);
+    }, 2500);
 
     return () => clearInterval(pollInterval);
   }, [id]);
@@ -104,8 +104,59 @@ export const SeatSelectionPage = () => {
     ? selectedSeats.filter((s) => validSeatIds.has(s.seatId))
     : selectedSeats;
 
-  const handleToggleSeat = (seat) => {
-    dispatch(toggleSeatSelection(seat));
+  // Real-time lock/unlock when user clicks a seat
+  const handleToggleSeat = async (seat) => {
+    if (!isAuthenticated) {
+      toast.error('Please log in to select seats.');
+      navigate('/login');
+      return;
+    }
+
+    const sId = seat.seatId;
+    const isAlreadySelected = selectedSeats.some((s) => s.seatId === sId);
+
+    if (isAlreadySelected) {
+      // Unselect: release the lock immediately
+      dispatch(toggleSeatSelection(seat));
+      try {
+        await bookingService.unlockSeats({
+          eventId: id,
+          seatIds: [sId],
+        });
+      } catch (_err) {
+        // Silently ignore
+      }
+    } else {
+      // Select: acquire lock in Redis & MongoDB immediately!
+      if (selectedSeats.length >= 6) {
+        toast.error('Maximum 6 seats per booking limit.');
+        return;
+      }
+
+      try {
+        await bookingService.lockSeats({
+          eventId: id,
+          seatIds: [sId],
+        });
+
+        const expiresAt = Date.now() + 10 * 60 * 1000;
+        dispatch(toggleSeatSelection(seat));
+        dispatch(
+          setSeatsLocked({
+            seats: [...selectedSeats, seat],
+            expiresAt,
+          })
+        );
+        toast.success(`Seat ${sId} reserved for 10 minutes!`, { id: `seat-lock-${sId}`, duration: 2000 });
+      } catch (err) {
+        const msg = err?.response?.data?.message || `Seat ${sId} is already locked by another user.`;
+        toast.error(msg);
+        // Refresh seat map immediately to reflect the locked state
+        searchService.getSeatAvailability(id).then((res) => {
+          if (res.data?.seatLayout) setSeatLayout(res.data.seatLayout);
+        });
+      }
+    }
   };
 
   const handleConfirmLock = async () => {
@@ -124,12 +175,13 @@ export const SeatSelectionPage = () => {
       setLocking(true);
       const seatIds = sanitizedSelectedSeats.map((s) => s.seatId);
 
-      const res = await bookingService.lockSeats({
+      // Verify and guarantee locks are held
+      await bookingService.lockSeats({
         eventId: id,
         seatIds,
       });
 
-      const expiresAt = Date.now() + 10 * 60 * 1000; // 10 minutes
+      const expiresAt = lockExpiresAt || (Date.now() + 10 * 60 * 1000);
       dispatch(
         setSeatsLocked({
           seats: sanitizedSelectedSeats,
@@ -137,10 +189,13 @@ export const SeatSelectionPage = () => {
         })
       );
 
-      toast.success(res.message || 'Seats locked successfully for 10 minutes!');
       navigate('/checkout');
-    } catch (_err) {
-      // API error handled by toast
+    } catch (err) {
+      const msg = err?.response?.data?.message || 'Some of your selected seats are no longer available.';
+      toast.error(msg);
+      searchService.getSeatAvailability(id).then((res) => {
+        if (res.data?.seatLayout) setSeatLayout(res.data.seatLayout);
+      });
     } finally {
       setLocking(false);
     }

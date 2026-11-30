@@ -151,11 +151,8 @@ export const getRelatedEvents = asyncHandler(async (req, res) => {
 export const getSeatAvailability = asyncHandler(async (req, res) => {
   const { eventId } = req.params;
 
-  const availability = await withCache(
-    `search:seats:${eventId}`,
-    () => searchRepo.getSeatAvailability(eventId),
-    TTL.SEATS
-  );
+  // Real-time seat availability with active Redis lock overlay (no stale caching)
+  const availability = await searchRepo.getSeatAvailability(eventId);
 
   if (!availability) {
     throw new NotFoundError(MESSAGES.EVENT.NOT_FOUND);
