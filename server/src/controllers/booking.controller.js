@@ -285,7 +285,7 @@ export const lockSeats = asyncHandler(async (req, res) => {
 
   const seatUpdateOps = seatIds.map((seatId) => ({
     updateOne: {
-      filter: { _id: event._id, 'seatLayout.seats.seatId': seatId },
+      filter: { _id: event._id },
       update: {
         $set: {
           'seatLayout.$[row].seats.$[seat].status': SEAT_STATUS.LOCKED,
@@ -294,7 +294,7 @@ export const lockSeats = asyncHandler(async (req, res) => {
         },
       },
       arrayFilters: [
-        { 'row.seats': { $elemMatch: { seatId: { $in: seatIds } } } },
+        { 'row.seats.seatId': seatId },
         { 'seat.seatId': seatId },
       ],
     },
@@ -332,12 +332,12 @@ export const unlockSeats = asyncHandler(async (req, res) => {
 
   await releaseSeats(eventId, seatIds, userId.toString());
 
-  // Also reset MongoDB seatLayout status to available if locked by this user
+  // Also reset MongoDB seatLayout status to available
   try {
     const Event = (await import('../models/event.model.js')).default;
     const seatUpdateOps = seatIds.map((seatId) => ({
       updateOne: {
-        filter: { _id: eventId, 'seatLayout.seats.seatId': seatId, 'seatLayout.seats.lockedBy': userId },
+        filter: { _id: eventId },
         update: {
           $set: {
             'seatLayout.$[row].seats.$[seat].status': SEAT_STATUS.AVAILABLE,
@@ -346,7 +346,7 @@ export const unlockSeats = asyncHandler(async (req, res) => {
           },
         },
         arrayFilters: [
-          { 'row.seats': { $elemMatch: { seatId: { $in: seatIds } } } },
+          { 'row.seats.seatId': seatId },
           { 'seat.seatId': seatId },
         ],
       },

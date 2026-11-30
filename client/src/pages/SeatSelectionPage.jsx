@@ -43,6 +43,22 @@ export const SeatSelectionPage = () => {
     }
   }, [id, storeEventId, dispatch]);
 
+  // Release lingering locked seats when returning to seat selection page
+  useEffect(() => {
+    if (lockedSeats && lockedSeats.length > 0) {
+      const seatIdsToUnlock = lockedSeats.map((s) => s.seatId);
+      bookingService
+        .unlockSeats({ eventId: id, seatIds: seatIdsToUnlock })
+        .catch(() => {})
+        .finally(() => {
+          dispatch(clearSeatSelection());
+          searchService.getSeatAvailability(id).then((res) => {
+            if (res.data?.seatLayout) setSeatLayout(res.data.seatLayout);
+          });
+        });
+    }
+  }, [id, lockedSeats, dispatch]);
+
   // Initial load
   useEffect(() => {
     const fetchEventAndSeats = async () => {
@@ -103,8 +119,26 @@ export const SeatSelectionPage = () => {
     ? selectedSeats.filter((s) => validSeatIds.has(s.seatId))
     : [];
 
-  const handleToggleSeat = (seat) => {
+  const handleToggleSeat = async (seat) => {
+    const sId = seat.seatId;
+    const isCurrentlySelected = selectedSeats.some((s) => s.seatId === sId);
+
+    // Toggle in local store
     dispatch(toggleSeatSelection(seat));
+
+    if (isCurrentlySelected) {
+      // User is unchecking / deselecting this seat — release any lock immediately in Redis and MongoDB!
+      try {
+        await bookingService.unlockSeats({
+          eventId: id,
+          seatIds: [sId],
+        });
+        const res = await searchService.getSeatAvailability(id);
+        if (res.data?.seatLayout) setSeatLayout(res.data.seatLayout);
+      } catch (_err) {
+        // Silently handle
+      }
+    }
   };
 
   const handleConfirmLock = async () => {

@@ -321,15 +321,12 @@ export const getSeatAvailability = async (eventId) => {
   const cleanLayout = (result.seatLayout || []).map((row) => ({
     row: row.row,
     seats: (row.seats || []).map((seat) => {
-      let seatStatus = seat.status;
+      let seatStatus = 'available';
 
       if (seat.status === 'booked') {
         seatStatus = 'booked';
       } else if (activeLocks && activeLocks.has(seat.seatId)) {
         seatStatus = 'locked';
-      } else if (seat.status === 'locked') {
-        const isExpired = seat.lockedAt && (now - new Date(seat.lockedAt).getTime() > LOCK_DURATION_MS);
-        seatStatus = isExpired ? 'available' : 'locked';
       } else {
         seatStatus = 'available';
       }

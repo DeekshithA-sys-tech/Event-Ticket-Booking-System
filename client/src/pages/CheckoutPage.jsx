@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { FiCheckCircle, FiShield, FiCreditCard, FiDownload, FiArrowLeft } from 'react-icons/fi';
 import { bookingService } from '../services/bookingService.js';
-import { setConfirmedBooking, resetBookingState } from '../store/bookingSlice.js';
+import { setConfirmedBooking, resetBookingState, clearSeatSelection } from '../store/bookingSlice.js';
 import toast from 'react-hot-toast';
 
 export const CheckoutPage = () => {
@@ -19,6 +19,41 @@ export const CheckoutPage = () => {
 
   const seatsToBook = lockedSeats.length > 0 ? lockedSeats : selectedSeats;
   const totalPrice = seatsToBook.reduce((sum, s) => sum + s.price, 0);
+
+  const activeEventRef = useRef(activeEvent);
+  activeEventRef.current = activeEvent;
+  const seatsToBookRef = useRef(seatsToBook);
+  seatsToBookRef.current = seatsToBook;
+  const successBookingRef = useRef(successBooking);
+  successBookingRef.current = successBooking;
+
+  // Release locked seats if user navigates away from checkout without completing payment
+  useEffect(() => {
+    return () => {
+      if (!successBookingRef.current && activeEventRef.current?._id && seatsToBookRef.current.length > 0) {
+        const eventId = activeEventRef.current._id;
+        const seatIds = seatsToBookRef.current.map((s) => s.seatId);
+        bookingService.unlockSeats({ eventId, seatIds }).catch(() => {});
+        dispatch(clearSeatSelection());
+      }
+    };
+  }, [dispatch]);
+
+  const handleBackToSeats = async () => {
+    const eventId = activeEvent?._id || activeEvent?.id;
+    if (eventId && seatsToBook.length > 0) {
+      try {
+        await bookingService.unlockSeats({
+          eventId,
+          seatIds: seatsToBook.map((s) => s.seatId),
+        });
+      } catch (_err) {
+        // Silently handle
+      }
+    }
+    dispatch(clearSeatSelection());
+    navigate(eventId ? `/events/${eventId}/select-seats` : '/events');
+  };
 
   const handleConfirmPayment = async () => {
     if (!activeEvent || seatsToBook.length === 0) {
@@ -133,7 +168,7 @@ export const CheckoutPage = () => {
       {/* Navigation & Header */}
       <div className="flex items-center justify-between border-b border-slate-200 pb-4">
         <button
-          onClick={() => navigate(-1)}
+          onClick={handleBackToSeats}
           className="flex items-center gap-2 text-xs font-semibold text-slate-600 hover:text-slate-900"
         >
           <FiArrowLeft className="w-4 h-4" /> Back to Seat Selection
