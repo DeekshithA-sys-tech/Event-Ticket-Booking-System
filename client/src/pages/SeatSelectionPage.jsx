@@ -8,6 +8,7 @@ import {
   toggleSeatSelection,
   setSeatsLocked,
   setActiveEvent,
+  clearSeatSelection,
 } from '../store/bookingSlice.js';
 import { SeatMap } from '../components/SeatMap.jsx';
 import toast from 'react-hot-toast';
@@ -27,6 +28,7 @@ export const SeatSelectionPage = () => {
   const [loading, setLoading] = useState(true);
   const [locking, setLocking] = useState(false);
 
+  // Authentication check
   useEffect(() => {
     if (!isAuthenticated) {
       toast.error('Please log in to select seats and book tickets.');
@@ -34,6 +36,14 @@ export const SeatSelectionPage = () => {
     }
   }, [isAuthenticated, id, navigate]);
 
+  // Initial event ID change & clean-up previous event seats
+  useEffect(() => {
+    if (activeEvent && (activeEvent._id !== id && activeEvent.id !== id)) {
+      dispatch(clearSeatSelection());
+    }
+  }, [id, activeEvent, dispatch]);
+
+  // Initial load
   useEffect(() => {
     const fetchEventAndSeats = async () => {
       try {
@@ -43,9 +53,10 @@ export const SeatSelectionPage = () => {
           searchService.getSeatAvailability(id).catch(() => ({ data: { seatLayout: [] } })),
         ]);
 
-        setEvent(eventRes.data);
-        dispatch(setActiveEvent(eventRes.data));
-        setSeatLayout(seatRes.data?.seatLayout || eventRes.data?.seatLayout || []);
+        const eventData = eventRes.data;
+        setEvent(eventData);
+        dispatch(setActiveEvent(eventData));
+        setSeatLayout(seatRes.data?.seatLayout || eventData?.seatLayout || []);
       } catch (_err) {
         toast.error('Failed to load seat layout.');
       } finally {
@@ -56,13 +67,42 @@ export const SeatSelectionPage = () => {
     fetchEventAndSeats();
   }, [id, dispatch]);
 
+  // Periodic polling for real-time seat lock sync (every 5 seconds)
   useEffect(() => {
-    if (activeEvent && activeEvent._id !== id) {
+    const pollInterval = setInterval(async () => {
+      try {
+        const seatRes = await searchService.getSeatAvailability(id);
+        if (seatRes.data?.seatLayout && Array.isArray(seatRes.data.seatLayout)) {
+          setSeatLayout(seatRes.data.seatLayout);
+        }
+      } catch (_err) {
+        // Silently ignore background poll failure
+      }
+    }, 5000);
+
+    return () => clearInterval(pollInterval);
+  }, [id]);
+
+  // Check lock expiration
+  useEffect(() => {
+    if (lockExpiresAt && Date.now() > lockExpiresAt) {
       dispatch(clearSeatSelection());
-    } else if (lockExpiresAt && Date.now() > lockExpiresAt) {
-      dispatch(clearSeatSelection());
+      toast.error('Seat reservation expired. Please select seats again.');
     }
-  }, [id, activeEvent, lockExpiresAt, dispatch]);
+  }, [lockExpiresAt, dispatch]);
+
+  // Filter selectedSeats to strictly match seats present in the current event layout
+  const validSeatIds = new Set();
+  (seatLayout || []).forEach((rowObj) => {
+    (rowObj.seats || []).forEach((s) => {
+      const sId = s.seatId || `${rowObj.row || rowObj.rowLabel}-${s.seatNumber}`;
+      validSeatIds.add(sId);
+    });
+  });
+
+  const sanitizedSelectedSeats = validSeatIds.size > 0
+    ? selectedSeats.filter((s) => validSeatIds.has(s.seatId))
+    : selectedSeats;
 
   const handleToggleSeat = (seat) => {
     dispatch(toggleSeatSelection(seat));
@@ -75,14 +115,14 @@ export const SeatSelectionPage = () => {
       return;
     }
 
-    if (selectedSeats.length === 0) {
+    if (sanitizedSelectedSeats.length === 0) {
       toast.error('Please select at least one seat.');
       return;
     }
 
     try {
       setLocking(true);
-      const seatIds = selectedSeats.map((s) => s.seatId);
+      const seatIds = sanitizedSelectedSeats.map((s) => s.seatId);
 
       const res = await bookingService.lockSeats({
         eventId: id,
@@ -92,7 +132,7 @@ export const SeatSelectionPage = () => {
       const expiresAt = Date.now() + 10 * 60 * 1000; // 10 minutes
       dispatch(
         setSeatsLocked({
-          seats: selectedSeats,
+          seats: sanitizedSelectedSeats,
           expiresAt,
         })
       );
@@ -133,7 +173,7 @@ export const SeatSelectionPage = () => {
       <SeatMap
         event={event}
         seatLayout={seatLayout}
-        selectedSeats={selectedSeats}
+        selectedSeats={sanitizedSelectedSeats}
         lockedSeats={lockedSeats}
         lockExpiresAt={lockExpiresAt}
         onToggleSeat={handleToggleSeat}

@@ -72,7 +72,10 @@ export const getOverview = async (organizerId = null) => {
     }
   }
 
-  const bookingMatch = { status: BOOKING_STATUS.CONFIRMED };
+  const bookingMatch = {
+    status: BOOKING_STATUS.CONFIRMED,
+    paymentStatus: 'paid',
+  };
   if (eventIds) bookingMatch.event = { $in: eventIds };
 
   // ── Run revenue/booking aggregations in parallel ───────────────────────────
@@ -82,11 +85,16 @@ export const getOverview = async (organizerId = null) => {
       Booking.aggregate([
         { $match: bookingMatch },
         {
+          $addFields: {
+            ticketCount: { $size: { $ifNull: ['$seats', []] } },
+          },
+        },
+        {
           $group: {
             _id: null,
             totalRevenue: { $sum: '$totalAmount' },
             totalBookings: { $sum: 1 },
-            totalTicketsSold: { $sum: { $size: { $ifNull: ['$seats', []] } } },
+            totalTicketsSold: { $sum: '$ticketCount' },
             totalAttendees: { $addToSet: '$user' },
           },
         },
@@ -176,26 +184,24 @@ export const getOverview = async (organizerId = null) => {
       ? thisMonth > 0 ? 100 : 0
       : Math.round(((thisMonth - lastMonth) / lastMonth) * 100);
 
-  // ── Calculate overall occupancy rate across managed events ─────────────────
+  // ── Calculate overall occupancy rate across managed published events ───────
   const eventFilter = organizerId
-    ? { organizer: new mongoose.Types.ObjectId(organizerId) }
-    : {};
+    ? { organizer: new mongoose.Types.ObjectId(organizerId), status: { $in: ['published', 'completed'] } }
+    : { status: { $in: ['published', 'completed'] } };
   const capacityStats = await Event.aggregate([
     { $match: eventFilter },
     {
       $group: {
         _id: null,
         totalCapacity: { $sum: '$totalSeats' },
-        totalAvailable: { $sum: '$availableSeats' },
       },
     },
   ]);
 
   const totalCapacity = capacityStats[0]?.totalCapacity || 0;
-  const totalAvailable = capacityStats[0]?.totalAvailable || 0;
-  const totalBookedSeats = Math.max(0, totalCapacity - totalAvailable);
+  const totalTicketsSold = bookingStats[0]?.totalTicketsSold || 0;
   const occupancyPercent = totalCapacity > 0
-    ? Math.round((totalBookedSeats / totalCapacity) * 100)
+    ? parseFloat(((totalTicketsSold / totalCapacity) * 100).toFixed(1))
     : 0;
 
   return {
@@ -207,7 +213,7 @@ export const getOverview = async (organizerId = null) => {
     },
     bookings: {
       total: bookingStats[0]?.totalBookings || 0,
-      ticketsSold: bookingStats[0]?.totalTicketsSold || totalBookedSeats || 0,
+      ticketsSold: totalTicketsSold,
       uniqueAttendees: bookingStats[0]?.uniqueAttendees || 0,
     },
     occupancyRate: `${occupancyPercent}%`,
@@ -262,13 +268,18 @@ export const getEventAnalytics = async (eventId) => {
 
     // Booking revenue and seat stats
     Booking.aggregate([
-      { $match: { event: eventObjectId, status: BOOKING_STATUS.CONFIRMED } },
+      { $match: { event: eventObjectId, status: BOOKING_STATUS.CONFIRMED, paymentStatus: 'paid' } },
+      {
+        $addFields: {
+          ticketCount: { $size: { $ifNull: ['$seats', []] } },
+        },
+      },
       {
         $group: {
           _id: null,
           totalRevenue: { $sum: '$totalAmount' },
           totalBookings: { $sum: 1 },
-          totalSeatsBooked: { $sum: { $size: '$seats' } },
+          totalSeatsBooked: { $sum: '$ticketCount' },
           avgBookingValue: { $avg: '$totalAmount' },
         },
       },
@@ -280,9 +291,15 @@ export const getEventAnalytics = async (eventId) => {
         $match: {
           event: eventObjectId,
           status: BOOKING_STATUS.CONFIRMED,
+          paymentStatus: 'paid',
           createdAt: {
             $gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000),
           },
+        },
+      },
+      {
+        $addFields: {
+          ticketCount: { $size: { $ifNull: ['$seats', []] } },
         },
       },
       {
@@ -292,7 +309,7 @@ export const getEventAnalytics = async (eventId) => {
           },
           bookings: { $sum: 1 },
           revenue: { $sum: '$totalAmount' },
-          seatsBooked: { $sum: { $size: '$seats' } },
+          seatsBooked: { $sum: '$ticketCount' },
         },
       },
       { $sort: { _id: 1 } },
@@ -315,10 +332,10 @@ export const getEventAnalytics = async (eventId) => {
   if (!event) return null;
 
   const stats = bookingStats[0] || {};
-  const seatsBooked = event.totalSeats - event.availableSeats;
+  const seatsBooked = stats.totalSeatsBooked || 0;
   const occupancyRate =
     event.totalSeats > 0
-      ? Math.round((seatsBooked / event.totalSeats) * 100)
+      ? parseFloat(((seatsBooked / event.totalSeats) * 100).toFixed(1))
       : 0;
 
   // Build rating distribution object
@@ -337,7 +354,7 @@ export const getEventAnalytics = async (eventId) => {
     seats: {
       total: event.totalSeats,
       booked: seatsBooked,
-      available: event.availableSeats,
+      available: Math.max(0, event.totalSeats - seatsBooked),
       occupancyRate: `${occupancyRate}%`,
     },
     revenue: {
@@ -377,12 +394,18 @@ export const getBookingTimeline = async (organizerId = null, days = 30) => {
 
   const matchStage = {
     status: BOOKING_STATUS.CONFIRMED,
+    paymentStatus: 'paid',
     createdAt: { $gte: since },
   };
   if (eventIds) matchStage.event = { $in: eventIds };
 
   const timeline = await Booking.aggregate([
     { $match: matchStage },
+    {
+      $addFields: {
+        ticketCount: { $size: { $ifNull: ['$seats', []] } },
+      },
+    },
     {
       $group: {
         _id: {
@@ -392,7 +415,7 @@ export const getBookingTimeline = async (organizerId = null, days = 30) => {
         },
         bookings: { $sum: 1 },
         revenue: { $sum: '$totalAmount' },
-        seatsBooked: { $sum: { $size: '$seats' } },
+        seatsBooked: { $sum: '$ticketCount' },
       },
     },
     {
@@ -469,7 +492,10 @@ export const getRevenueBreakdown = async (organizerId = null, topN = 10) => {
     eventIds = events.map((e) => e._id);
   }
 
-  const bookingMatch = { status: BOOKING_STATUS.CONFIRMED };
+  const bookingMatch = {
+    status: BOOKING_STATUS.CONFIRMED,
+    paymentStatus: 'paid',
+  };
   if (eventIds) bookingMatch.event = { $in: eventIds };
 
   const [byEvent, byCategory] = await Promise.all([
@@ -477,11 +503,16 @@ export const getRevenueBreakdown = async (organizerId = null, topN = 10) => {
     Booking.aggregate([
       { $match: bookingMatch },
       {
+        $addFields: {
+          ticketCount: { $size: { $ifNull: ['$seats', []] } },
+        },
+      },
+      {
         $group: {
           _id: '$event',
           revenue: { $sum: '$totalAmount' },
           bookings: { $sum: 1 },
-          seatsBooked: { $sum: { $size: '$seats' } },
+          seatsBooked: { $sum: '$ticketCount' },
         },
       },
       { $sort: { revenue: -1 } },

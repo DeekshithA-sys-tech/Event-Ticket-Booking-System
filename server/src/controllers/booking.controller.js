@@ -33,6 +33,8 @@ const logger = createModuleLogger('BookingController');
  */
 const resolveSeatDetails = (event, seatIds, userId = null) => {
   const resolvedSeats = [];
+  const now = Date.now();
+  const LOCK_DURATION_MS = 10 * 60 * 1000;
 
   for (const seatId of seatIds) {
     let found = false;
@@ -45,7 +47,12 @@ const resolveSeatDetails = (event, seatIds, userId = null) => {
           seat.lockedBy &&
           seat.lockedBy.toString() === userId?.toString();
 
-        if (seat.status !== SEAT_STATUS.AVAILABLE && !isLockedBySelf) {
+        const isLockExpired =
+          seat.status === SEAT_STATUS.LOCKED &&
+          seat.lockedAt &&
+          now - new Date(seat.lockedAt).getTime() > LOCK_DURATION_MS;
+
+        if (seat.status !== SEAT_STATUS.AVAILABLE && !isLockedBySelf && !isLockExpired) {
           throw new ConflictError(
             `Seat ${seatId} is not available (status: ${seat.status}).`
           );
@@ -172,12 +179,13 @@ export const cancelBookingCore = async (bookingId, userId, userRole, reason) => 
     logger.warn(`[SeatLock] Failed to release seat locks during cancellation: ${err.message}`);
   }
 
-  // Invalidate Redis seat cache and search cache
+  // Invalidate Redis seat cache, search cache, and analytics cache
   try {
     const { cacheDel, cacheFlushPattern } = await import('../utils/cache.js');
     await cacheDel(`search:seats:${eventId}`);
     await cacheFlushPattern(`search:seats:${eventId}*`);
     await cacheFlushPattern(`search:events:*`);
+    await cacheFlushPattern(`analytics:*`);
   } catch (err) {
     logger.warn(`[Cache] Failed to invalidate cache on cancel: ${err.message}`);
   }
@@ -263,7 +271,7 @@ export const lockSeats = asyncHandler(async (req, res) => {
     throw new ConflictError(MESSAGES.BOOKING.SEAT_UNAVAILABLE);
   }
 
-  resolveSeatDetails(event, seatIds);
+  resolveSeatDetails(event, seatIds, userId);
 
   const { success, failedSeat } = await acquireSeatLocks(eventId, seatIds, userId.toString());
   if (!success) {
@@ -316,6 +324,45 @@ export const lockSeats = asyncHandler(async (req, res) => {
   return res
     .status(HTTP_STATUS.OK)
     .json(new ApiResponse(HTTP_STATUS.OK, MESSAGES.BOOKING.SEATS_LOCKED, result));
+});
+
+export const unlockSeats = asyncHandler(async (req, res) => {
+  const { eventId, seatIds } = req.body;
+  const userId = req.user._id;
+
+  await releaseSeats(eventId, seatIds, userId.toString());
+
+  // Also reset MongoDB seatLayout status to available if locked by this user
+  try {
+    const Event = (await import('../models/event.model.js')).default;
+    const seatUpdateOps = seatIds.map((seatId) => ({
+      updateOne: {
+        filter: { _id: eventId, 'seatLayout.seats.seatId': seatId, 'seatLayout.seats.lockedBy': userId },
+        update: {
+          $set: {
+            'seatLayout.$[row].seats.$[seat].status': SEAT_STATUS.AVAILABLE,
+            'seatLayout.$[row].seats.$[seat].lockedBy': null,
+            'seatLayout.$[row].seats.$[seat].lockedAt': null,
+          },
+        },
+        arrayFilters: [
+          { 'row.seats': { $elemMatch: { seatId: { $in: seatIds } } } },
+          { 'seat.seatId': seatId },
+        ],
+      },
+    }));
+    await Event.bulkWrite(seatUpdateOps);
+
+    const { cacheDel, cacheFlushPattern } = await import('../utils/cache.js');
+    await cacheDel(`search:seats:${eventId}`);
+    await cacheFlushPattern(`search:seats:${eventId}*`);
+  } catch (err) {
+    logger.warn(`[SeatLock] Failed to clear seat locks in DB: ${err.message}`);
+  }
+
+  return res
+    .status(HTTP_STATUS.OK)
+    .json(new ApiResponse(HTTP_STATUS.OK, 'Seats unlocked successfully.', { seatIds }));
 });
 
 export const confirmBooking = asyncHandler(async (req, res) => {
@@ -396,12 +443,13 @@ export const confirmBooking = asyncHandler(async (req, res) => {
 
   await releaseSeats(eventId, seatIds, userId.toString());
 
-  // Invalidate Redis seat cache and search cache
+  // Invalidate Redis seat cache, search cache, and analytics cache
   try {
     const { cacheDel, cacheFlushPattern } = await import('../utils/cache.js');
     await cacheDel(`search:seats:${eventId}`);
     await cacheFlushPattern(`search:seats:${eventId}*`);
     await cacheFlushPattern(`search:events:*`);
+    await cacheFlushPattern(`analytics:*`);
   } catch (err) {
     logger.warn(`[Cache] Failed to invalidate cache on confirm: ${err.message}`);
   }

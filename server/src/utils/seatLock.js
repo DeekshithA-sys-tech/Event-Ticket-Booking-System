@@ -185,3 +185,42 @@ export const getLockTTL = async (eventId, seatId) => {
 
   return -2;
 };
+
+/**
+ * Gets all actively locked seat IDs for a given event from Redis or memory.
+ * @param {string} eventId
+ * @returns {Promise<Set<string>>}
+ */
+export const getActiveLocksForEvent = async (eventId) => {
+  cleanMemoryLocks();
+  const lockedSeatIds = new Set();
+  const prefix = `${KEY_PREFIX}:${eventId}:`;
+
+  if (isRedisConnected()) {
+    try {
+      const redis = getRedisClient();
+      const keys = await redis.keys(`${prefix}*`);
+      for (const k of keys) {
+        const parts = k.split(':');
+        if (parts.length >= 3) {
+          lockedSeatIds.add(parts.slice(2).join(':'));
+        }
+      }
+      return lockedSeatIds;
+    } catch (_err) {
+      // Fall through to memory check
+    }
+  }
+
+  const now = Date.now();
+  for (const [key, lock] of memoryLocks.entries()) {
+    if (key.startsWith(prefix) && lock.expiresAt > now) {
+      const parts = key.split(':');
+      if (parts.length >= 3) {
+        lockedSeatIds.add(parts.slice(2).join(':'));
+      }
+    }
+  }
+
+  return lockedSeatIds;
+};

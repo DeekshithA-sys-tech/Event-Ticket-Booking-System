@@ -1,4 +1,4 @@
-import { lockSeats, verifyLocks, releaseSeats } from '../src/utils/seatLock.js';
+import { lockSeats, verifyLocks, releaseSeats, getActiveLocksForEvent } from '../src/utils/seatLock.js';
 
 describe('Seat Locking & Concurrency Control', () => {
   const eventId = 'event-test-seatlock-101';
@@ -48,5 +48,13 @@ describe('Seat Locking & Concurrency Control', () => {
 
     const resultB = await lockSeats(eventId, seatsToLock, userB);
     expect(resultB.success).toBe(true);
+  });
+
+  it('Should retrieve active locked seat IDs for an event', async () => {
+    await lockSeats(eventId, seatsToLock, userA);
+    const activeLocks = await getActiveLocksForEvent(eventId);
+    expect(activeLocks.has('A-1')).toBe(true);
+    expect(activeLocks.has('A-2')).toBe(true);
+    expect(activeLocks.has('A-3')).toBe(false);
   });
 });

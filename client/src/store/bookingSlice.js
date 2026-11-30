@@ -19,7 +19,16 @@ const bookingSlice = createSlice({
   initialState,
   reducers: {
     setActiveEvent: (state, action) => {
-      state.activeEvent = action.payload;
+      const newEvent = action.payload;
+      const currentEventId = state.activeEvent?._id || state.activeEvent?.id;
+      const newEventId = newEvent?._id || newEvent?.id;
+      // If switching to a different event, clear seats from previous event!
+      if (currentEventId && newEventId && currentEventId !== newEventId) {
+        state.selectedSeats = [];
+        state.lockedSeats = [];
+        state.lockExpiresAt = null;
+      }
+      state.activeEvent = newEvent;
     },
     toggleSeatSelection: (state, action) => {
       const seat = action.payload;
@@ -35,6 +44,8 @@ const bookingSlice = createSlice({
     },
     clearSeatSelection: (state) => {
       state.selectedSeats = [];
+      state.lockedSeats = [];
+      state.lockExpiresAt = null;
     },
     setSeatsLocked: (state, action) => {
       const { seats, expiresAt } = action.payload;

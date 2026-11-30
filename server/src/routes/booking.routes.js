@@ -30,6 +30,12 @@ router.post(
 );
 
 router.post(
+  '/unlock-seats',
+  validate(lockSeatsSchema),
+  bookingController.unlockSeats
+);
+
+router.post(
   '/confirm',
   validate(confirmBookingSchema),
   bookingController.confirmBooking

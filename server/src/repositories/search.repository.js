@@ -7,6 +7,7 @@ import mongoose from 'mongoose';
 import Event from '../models/event.model.js';
 import Booking from '../models/booking.model.js';
 import { EVENT_STATUS } from '../constants/eventStatus.js';
+import { getActiveLocksForEvent } from '../utils/seatLock.js';
 
 // ─── Full-Text Event Search ───────────────────────────────────────────────────
 
@@ -313,13 +314,32 @@ export const getSeatAvailability = async (eventId) => {
 
   if (!result) return null;
 
+  const activeLocks = await getActiveLocksForEvent(eventId.toString()).catch(() => new Set());
+  const now = Date.now();
+  const LOCK_DURATION_MS = 10 * 60 * 1000;
+
   const cleanLayout = (result.seatLayout || []).map((row) => ({
     row: row.row,
-    seats: (row.seats || []).map((seat) => ({
-      seatId: seat.seatId,
-      seatNumber: seat.seatNumber,
-      status: seat.status,
-    })),
+    seats: (row.seats || []).map((seat) => {
+      let seatStatus = seat.status;
+
+      if (seat.status === 'booked') {
+        seatStatus = 'booked';
+      } else if (activeLocks && activeLocks.has(seat.seatId)) {
+        seatStatus = 'locked';
+      } else if (seat.status === 'locked') {
+        const isExpired = seat.lockedAt && (now - new Date(seat.lockedAt).getTime() > LOCK_DURATION_MS);
+        seatStatus = isExpired ? 'available' : 'locked';
+      } else {
+        seatStatus = 'available';
+      }
+
+      return {
+        seatId: seat.seatId,
+        seatNumber: seat.seatNumber,
+        status: seatStatus,
+      };
+    }),
   }));
 
   return {

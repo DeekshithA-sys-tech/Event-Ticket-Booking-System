@@ -149,7 +149,9 @@ export const SeatMap = ({
                 {rowObj.seats.map((seat, sIdx) => {
                   const sId = seat.seatId || `${rowObj.rowLabel}-${seat.seatNumber || sIdx + 1}`;
                   const selected = isSeatSelected(sId);
-                  const locked = isSeatLocked(sId);
+                  const isLockedByMe = isSeatLocked(sId);
+                  const isLockedByOther = seat.status === 'locked' && !isLockedByMe && !selected;
+                  const isLocked = isLockedByMe || seat.status === 'locked';
                   const booked = seat.status === 'booked';
 
                   let btnStyle =
@@ -158,19 +160,28 @@ export const SeatMap = ({
                   if (selected) {
                     btnStyle =
                       'bg-indigo-600 border-indigo-600 text-white shadow-md shadow-indigo-600/30 scale-105';
-                  } else if (locked) {
-                    btnStyle = 'bg-amber-100 border-amber-400 text-amber-800 seat-locked-anim';
+                  } else if (isLockedByOther) {
+                    btnStyle = 'bg-amber-100 border-amber-400 text-amber-800 opacity-75 cursor-not-allowed seat-locked-anim';
+                  } else if (isLockedByMe) {
+                    btnStyle = 'bg-amber-200 border-amber-500 text-amber-900 seat-locked-anim';
                   } else if (booked) {
                     btnStyle = 'bg-slate-200 border-slate-300 text-slate-400 opacity-60 cursor-not-allowed';
                   }
 
+                  const isDisabled = booked || isLockedByOther;
+                  const hoverTitle = booked
+                    ? `Row ${rowObj.rowLabel} Seat ${seat.seatNumber || sIdx + 1} — Booked`
+                    : isLockedByOther
+                    ? `Row ${rowObj.rowLabel} Seat ${seat.seatNumber || sIdx + 1} — Locked by another user (10m hold)`
+                    : `Row ${rowObj.rowLabel} Seat ${seat.seatNumber || sIdx + 1} — ₹${seat.price || 1500}`;
+
                   return (
                     <button
                       key={sId}
-                      disabled={booked || (locked && !selected)}
+                      disabled={isDisabled}
                       onClick={() => onToggleSeat({ ...seat, seatId: sId })}
                       className={`w-8 h-8 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl border text-[11px] sm:text-xs font-mono font-bold flex flex-col items-center justify-center transition-all ${btnStyle}`}
-                      title={`Row ${rowObj.rowLabel} Seat ${seat.seatNumber || sIdx + 1} — ₹${seat.price || 1500}`}
+                      title={hoverTitle}
                     >
                       <span>{seat.seatNumber || sIdx + 1}</span>
                     </button>

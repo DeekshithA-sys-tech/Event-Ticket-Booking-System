@@ -15,6 +15,14 @@ export const bookingService = {
   },
 
   /**
+   * Releases seat locks held by the user.
+   * @param {{ eventId: string, seatIds: string[] }} data
+   */
+  async unlockSeats(data) {
+    return api.post('/bookings/unlock-seats', data);
+  },
+
+  /**
    * Confirms booking for locked seats.
    * @param {{ eventId: string, seatIds: string[] }} data
    */
